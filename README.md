@@ -1,16 +1,9 @@
 # Ramo de girasoles
-
-Animación de un ramo de girasoles en Python/Tkinter y como página web adaptable.
+a estas alturas imagino que ya estas riendo jaj
 
 ## Página web
 
-Inicia un servidor local desde esta carpeta:
-
-```powershell
-python -m http.server 8000
-```
-
-Abre `http://localhost:8000` en el navegador. En Safari, toca **Reproducir música** para iniciar el audio.
+Abre `https://franco-montana.github.io/abreme-sjshs/` en el navegador. En Safari, toca **Reproducir música** para iniciar el audio.
 
 ## Versión Python
 
