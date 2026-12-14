@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#08090d">
+  <title>Para ti — un ramo de girasoles</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Georgia, "Times New Roman", serif;
+      background: #08090d;
+      color: #f3d9a5;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #08090d;
+    }
+
+    .scene {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #08090d;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .music-button {
+      position: fixed;
+      z-index: 1;
+      left: 50%;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      min-height: 46px;
+      padding: 0 20px;
+      border: 1px solid rgba(255, 226, 138, 0.55);
+      border-radius: 999px;
+      background: rgba(25, 22, 17, 0.88);
+      color: #ffe28a;
+      font: 16px Georgia, "Times New Roman", serif;
+      white-space: nowrap;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .music-button:focus-visible {
+      outline: 2px solid #ffe28a;
+      outline-offset: 3px;
+    }
+
+    .status {
+      position: fixed;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <main class="scene">
+    <canvas id="animation" aria-label="Animación de un ramo de girasoles" role="img"></canvas>
+    <button class="music-button" id="musicButton" type="button" aria-pressed="false">
+      ♫ Reproducir música
+    </button>
+    <p class="status" id="musicStatus" role="status" aria-live="polite"></p>
+    <audio id="backgroundMusic" src="./yellow.mp3" loop preload="none"></audio>
+  </main>
+
+  <script>
+    "use strict";
+
+    const WIDTH = 1000;
+    const HEIGHT = 760;
+    const BG = "#08090d";
+    const GOLD = "#ffc52e";
+    const GOLD_LIGHT = "#ffe28a";
+    const GOLD_DARK = "#d99116";
+    const SEED_DARK = "#40251b";
+    const SEED_LIGHT = "#bd8250";
+    const LEAF_DARK = "#28543a";
+    const LEAF = "#477c4c";
+    const LEAF_LIGHT = "#8caf67";
+    const TITLE = "Si el girasol es tu favorito, y no puedo llevarte flores";
+    const MESSAGE = "entonces tengo que usar el ingenio. \n y si, esta era la duda que te dejé hace un rato jsjs.♥ ";
+    const FLOWERS = [
+      { x: 390, y: 315, r: 75, phase: 1.0, delay: 3.0 },
+      { x: 610, y: 300, r: 82, phase: 2.2, delay: 3.6 },
+      { x: 500, y: 205, r: 105, phase: 0.2, delay: 4.3 }
+    ];
+
+    const canvas = document.getElementById("animation");
+    const ctx = canvas.getContext("2d");
+    const audio = document.getElementById("backgroundMusic");
+    const musicButton = document.getElementById("musicButton");
+    const musicStatus = document.getElementById("musicStatus");
+    const fallingPetals = [];
+    const stars = [];
+    let viewWidth = 0;
+    let viewHeight = 0;
+    let pixelRatio = 1;
+    let startTime = performance.now();
+    let lastFrame = 0;
+
+    const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
+    const easeOut = value => {
+      const progress = clamp(value);
+      return 1 - (1 - progress) ** 3;
+    };
+    const mix = (a, b, amount) => a + (b - a) * amount;
+
+    function resizeCanvas() {
+      const bounds = canvas.getBoundingClientRect();
+      viewWidth = bounds.width;
+      viewHeight = bounds.height;
+      pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(viewWidth * pixelRatio);
+      canvas.height = Math.round(viewHeight * pixelRatio);
+      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    }
+
+    function drawPolygon(points, fill, outline, lineWidth = 1) {
+      ctx.beginPath();
+      ctx.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i += 1) {
+        ctx.lineTo(points[i][0], points[i][1]);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (outline) {
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = outline;
+        ctx.stroke();
+      }
+    }
+
+    function rotatedPoints(cx, cy, points, angle) {
+      const cosine = Math.cos(angle);
+      const sine = Math.sin(angle);
+      return points.map(([x, y]) => [
+        cx + x * cosine - y * sine,
+        cy + x * sine + y * cosine
+      ]);
+    }
+
+    function drawGlow(x, y, radius) {
+      for (const [scale, shade] of [[1.7, "#17130d"], [1.35, "#21190d"]]) {
+        const glowRadius = radius * scale;
+        ctx.beginPath();
+        ctx.ellipse(x, y, glowRadius, glowRadius, 0, 0, Math.PI * 2);
+        ctx.fillStyle = shade;
+        ctx.fill();
+      }
+    }
+
+    function drawBackground(t) {
+      ctx.fillStyle = BG;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      for (const [x, y, radius] of [[500, 355, 260], [500, 355, 190], [500, 355, 115]]) {
+        ctx.beginPath();
+        ctx.ellipse(x, y, radius, radius, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#10100e";
+        ctx.fill();
+      }
+
+      for (const star of stars) {
+        const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * star.speed + star.phase));
+        const radius = star.r * twinkle;
+        ctx.beginPath();
+        ctx.arc(star.x, star.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = star.color;
+        ctx.fill();
+      }
+    }
+
+    function drawWrappedText(text, x, y, maxWidth, lineHeight) {
+      const lines = [];
+      for (const paragraph of text.split("\n")) {
+        const words = paragraph.trim().split(/\s+/);
+        let line = "";
+        for (const word of words) {
+          const candidate = line ? `${line} ${word}` : word;
+          if (line && ctx.measureText(candidate).width > maxWidth) {
+            lines.push(line);
+            line = word;
+          } else {
+            line = candidate;
+          }
+        }
+        if (line) lines.push(line);
+      }
+
+      const firstY = y - ((lines.length - 1) * lineHeight) / 2;
+      lines.forEach((line, index) => ctx.fillText(line, x, firstY + index * lineHeight));
+    }
+
+    function drawHeader() {
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#b68b55";
+      ctx.font = "bold 11px Georgia, 'Times New Roman', serif";
+      ctx.fillText("𝑐𝑎𝑟𝑙𝑎, 𝑡𝑒 𝑞𝑢𝑖𝑒𝑟𝑜", WIDTH / 2, 20);
+
+      ctx.fillStyle = "#f3d9a5";
+      ctx.font = "italic 20px Georgia, 'Times New Roman', serif";
+      drawWrappedText(TITLE, WIDTH / 2, 60, 430, 25);
+    }
+
+    function drawLeaf(x, y, angle, scale, progress) {
+      const p = easeOut(progress);
+      if (p <= 0) return;
+
+      const length = 62 * scale * p;
+      const width = 17 * scale * p;
+      const shape = [
+        [0, 0],
+        [length * 0.28, -width * 0.75],
+        [length * 0.72, -width * 0.52],
+        [length, 0],
+        [length * 0.72, width * 0.52],
+        [length * 0.28, width * 0.75]
+      ];
+      drawPolygon(rotatedPoints(x, y, shape, angle), LEAF, LEAF_DARK, 1.5);
+
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+      ctx.strokeStyle = LEAF_LIGHT;
+      ctx.lineWidth = Math.max(1, 1.5 * p);
+      ctx.stroke();
+    }
+
+    function drawGrowingStem(x1, y1, x2, y2, progress, width = 7) {
+      if (progress <= 0) return;
+      const p = easeOut(progress);
+      const endX = mix(x1, x2, p);
+      const endY = mix(y1, y2, p);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(endX, endY);
+      ctx.strokeStyle = LEAF_DARK;
+      ctx.lineWidth = width + 3;
+      ctx.stroke();
+      ctx.strokeStyle = LEAF;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+
+    function drawStems(t) {
+      const [originX, originY] = [500, 655];
+      const targets = [
+        [FLOWERS[0].x, FLOWERS[0].y + 35],
+        [FLOWERS[1].x, FLOWERS[1].y + 38],
+        [FLOWERS[2].x, FLOWERS[2].y + 48]
+      ];
+
+      targets.forEach(([targetX, targetY], index) => {
+        const delay = index * 0.28;
+        const progress = easeOut((t - 0.25 - delay) / 2.5);
+        const sway = Math.sin(t * 0.9 + index) * 2 * progress;
+        drawGrowingStem(originX, originY, targetX + sway, targetY, progress, index === 2 ? 8 : 7);
+      });
+
+      const leaves = [
+        [445, 505, -0.55, 1.0, 1.8],
+        [550, 520, 0.55, 1.0, 2.0],
+        [455, 430, -0.75, 0.85, 2.3],
+        [550, 435, 0.72, 0.9, 2.5],
+        [485, 370, -0.9, 0.7, 2.8]
+      ];
+      for (const [x, y, angle, scale, delay] of leaves) {
+        drawLeaf(x, y, angle, scale, (t - delay) / 0.8);
+      }
+    }
+
+    function drawSunflowerPetal(cx, cy, angle, length, width, growth, color, outline) {
+      const progress = easeOut(growth);
+      if (progress <= 0.015) return;
+      const petalLength = length * progress;
+      const petalWidth = width * progress;
+      const shape = [
+        [0, -petalWidth * 0.25],
+        [petalLength * 0.18, -petalWidth * 0.68],
+        [petalLength * 0.52, -petalWidth * 0.58],
+        [petalLength * 0.83, -petalWidth * 0.28],
+        [petalLength, 0],
+        [petalLength * 0.83, petalWidth * 0.28],
+        [petalLength * 0.52, petalWidth * 0.58],
+        [petalLength * 0.18, petalWidth * 0.68],
+        [0, petalWidth * 0.25]
+      ];
+      drawPolygon(rotatedPoints(cx, cy, shape, angle), color, outline);
+    }
+
+    function drawSeedCenter(cx, cy, radius, progress) {
+      const p = easeOut(progress);
+      if (p <= 0) return;
+      const r = radius * p;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = SEED_DARK;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#bd8147";
+      ctx.stroke();
+
+      const count = Math.floor(155 * p);
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      for (let i = 0; i < count; i += 1) {
+        const angle = i * goldenAngle;
+        const distance = r * 0.91 * Math.sqrt((i + 0.5) / 155);
+        const seedX = cx + Math.cos(angle) * distance;
+        const seedY = cy + Math.sin(angle) * distance;
+        const seedRadius = Math.max(0.7, radius * 0.022 * p);
+        ctx.beginPath();
+        ctx.arc(seedX, seedY, seedRadius, 0, Math.PI * 2);
+        ctx.fillStyle = i % 4 === 0 ? SEED_LIGHT : "#87512f";
+        ctx.fill();
+      }
+    }
+
+    function flowerPosition(flower, t) {
+      const opening = clamp((t - flower.delay) / 2);
+      if (opening <= 0) return null;
+      return [
+        flower.x + Math.sin(t * 0.85 + flower.phase) * 2.5 * opening,
+        flower.y + Math.sin(t * 0.7 + flower.phase) * 1.6 * opening,
+        opening
+      ];
+    }
+
+    function drawFlowers(t) {
+      for (const flower of FLOWERS) {
+        const position = flowerPosition(flower, t);
+        if (position) drawGlow(position[0], position[1], flower.r);
+      }
+
+      for (const flower of [...FLOWERS].sort((a, b) => a.y - b.y)) {
+        const position = flowerPosition(flower, t);
+        if (!position) continue;
+        const [cx, cy] = position;
+        const r = flower.r;
+
+        for (let i = 0; i < 22; i += 1) {
+          const angle = (Math.PI * 2 * i) / 22 + flower.phase;
+          const delay = flower.delay + (i / 22) * 0.65;
+          drawSunflowerPetal(cx, cy, angle, r * 0.95, r * 0.3,
+            (t - delay) / 1.2, i % 4 === 0 ? GOLD_DARK : GOLD, "#bd801c");
+        }
+
+        for (let i = 0; i < 18; i += 1) {
+          const angle = (Math.PI * 2 * i) / 18 + flower.phase + 0.12;
+          const delay = flower.delay + 0.55 + (i / 18) * 0.55;
+          drawSunflowerPetal(cx, cy, angle, r * 0.78, r * 0.24,
+            (t - delay) / 1.25, i % 3 === 0 ? GOLD_LIGHT : "#ffd65c", "#e4a52c");
+        }
+
+        drawSeedCenter(cx, cy, r * 0.39, (t - (flower.delay + 1.15)) / 0.8);
+      }
+    }
+
+    function newFallingPetal() {
+      return {
+        x: 285 + Math.random() * 430,
+        y: -100 + Math.random() * 85,
+        speed: 0.45 + Math.random() * 0.7,
+        size: 13 + Math.random() * 11,
+        angle: Math.random() * Math.PI * 2,
+        spin: -0.018 + Math.random() * 0.036,
+        drift: -0.35 + Math.random() * 0.7,
+        wave: 0.5 + Math.random() * 0.9,
+        phase: Math.random() * Math.PI * 2,
+        color: [GOLD, GOLD_LIGHT, "#f5b72a", "#e9a01c"][Math.floor(Math.random() * 4)]
+      };
+    }
+
+    function drawFallingPetals(t) {
+      if (fallingPetals.length < 34 && Math.random() < 0.22) {
+        fallingPetals.push(newFallingPetal());
+      }
+
+      for (let i = fallingPetals.length - 1; i >= 0; i -= 1) {
+        const petal = fallingPetals[i];
+        petal.y += petal.speed;
+        petal.x += petal.drift + Math.sin(t * petal.wave + petal.phase) * 0.45;
+        petal.angle += petal.spin;
+
+        const length = petal.size;
+        const width = length * 0.42;
+        const shape = [
+          [0, 0],
+          [length * 0.14, -width * 0.24],
+          [length * 0.38, -width * 0.48],
+          [length * 0.68, -width * 0.53],
+          [length * 0.88, -width * 0.38],
+          [length, 0],
+          [length * 0.88, width * 0.38],
+          [length * 0.68, width * 0.53],
+          [length * 0.38, width * 0.48],
+          [length * 0.14, width * 0.24]
+        ];
+        drawPolygon(rotatedPoints(petal.x, petal.y, shape, petal.angle), petal.color, "#d28c1b", 0.7);
+
+        if (petal.y > HEIGHT + 30) fallingPetals.splice(i, 1);
+      }
+    }
+
+    function drawMessage(t) {
+      const alpha = easeOut((t - 7) / 2);
+      if (alpha <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "#e9c995";
+      ctx.font = `italic ${mix(14, 17, alpha)}px Georgia, 'Times New Roman', serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      drawWrappedText(MESSAGE, WIDTH / 2, 718, 430, 21);
+      ctx.restore();
+    }
+
+    function drawScene(t) {
+      const scale = Math.min((viewWidth - 18) / 430, (viewHeight - 180) / HEIGHT);
+      const offsetX = viewWidth / 2 - (WIDTH / 2) * scale;
+      const offsetY = Math.max(24, (viewHeight - HEIGHT * scale) * 0.45);
+
+      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      ctx.clearRect(0, 0, viewWidth, viewHeight);
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(scale, scale);
+      drawBackground(t);
+      drawStems(t);
+      drawFlowers(t);
+      drawHeader();
+      drawFallingPetals(t);
+      drawMessage(t);
+      ctx.restore();
+    }
+
+    function animate(now) {
+      if (now - lastFrame >= 1000 / 30) {
+        drawScene((now - startTime) / 1000);
+        lastFrame = now;
+      }
+      requestAnimationFrame(animate);
+    }
+
+    for (let i = 0; i < 35; i += 1) {
+      stars.push({
+        x: 285 + Math.random() * 430,
+        y: 120 + Math.random() * (HEIGHT - 220),
+        r: 0.5 + Math.random() * 1.3,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.4 + Math.random(),
+        color: ["#8d754f", "#b99a65", "#514638"][Math.floor(Math.random() * 3)]
+      });
+    }
+
+    for (let i = 0; i < 18; i += 1) {
+      const petal = newFallingPetal();
+      petal.y = Math.random() * HEIGHT;
+      fallingPetals.push(petal);
+    }
+
+    musicButton.addEventListener("click", async () => {
+      if (audio.paused) {
+        try {
+          await audio.play();
+          musicButton.textContent = "Ⅱ Pausar música";
+          musicButton.setAttribute("aria-pressed", "true");
+          musicStatus.textContent = "Música en reproducción.";
+        } catch (error) {
+          console.error("No se pudo reproducir el archivo de música.", error);
+          musicStatus.textContent = "No se pudo reproducir la música. Comprueba que yellow.mp3 esté junto a index.html.";
+        }
+      } else {
+        audio.pause();
+        musicButton.textContent = "♫ Reproducir música";
+        musicButton.setAttribute("aria-pressed", "false");
+        musicStatus.textContent = "Música pausada.";
+      }
+    });
+
+    audio.addEventListener("error", () => {
+      musicStatus.textContent = "No se pudo cargar yellow.mp3. Comprueba que esté junto a index.html.";
+    });
+    audio.addEventListener("ended", () => {
+      musicButton.textContent = "♫ Reproducir música";
+      musicButton.setAttribute("aria-pressed", "false");
+    });
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
